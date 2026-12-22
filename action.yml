@@ -1,0 +1,94 @@
+
+name: PR Size Labeler
+description: Automatically label pull requests based on changed lines.
+author: subas-baral
+
+inputs:
+  github-token:
+    description: GitHub token for accessing the repository API
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Calculate PR size and apply label
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const pr = context.payload.pull_request;
+
+          if (!pr) {
+            core.setFailed('This action must run on a pull request.');
+            return;
+          }
+
+          const { owner, repo } = context.repo;
+
+          const files = await github.paginate(
+            github.rest.pulls.listFiles,
+            {
+              owner,
+              repo,
+              pull_number: pr.number,
+              per_page: 100
+            }
+          );
+
+          const total = files.reduce(
+            (sum, file) => sum + file.additions + file.deletions,
+            0
+          );
+
+          let size;
+
+          if (total <= 10) size = 'XS';
+          else if (total <= 50) size = 'S';
+          else if (total <= 200) size = 'M';
+          else if (total <= 500) size = 'L';
+          else size = 'XL';
+
+          const newLabel = `size/${size}`;
+
+          core.info(`Changed lines: ${total}`);
+          core.info(`Selected label: ${newLabel}`);
+
+          const oldLabels = (pr.labels || [])
+            .map(label => typeof label === 'string' ? label : label.name)
+            .filter(name => /^size\/(XS|S|M|L|XL)$/i.test(name));
+
+          for (const label of oldLabels) {
+            await github.rest.issues.removeLabel({
+              owner,
+              repo,
+              issue_number: pr.number,
+              name: label
+            });
+          }
+
+          try {
+            await github.rest.issues.getLabel({
+              owner,
+              repo,
+              name: newLabel
+            });
+          } catch (error) {
+            if (error.status !== 404) throw error;
+
+            await github.rest.issues.createLabel({
+              owner,
+              repo,
+              name: newLabel,
+              color: '0E8A16',
+              description: `Pull request size: ${size}`
+            });
+          }
+
+          await github.rest.issues.addLabels({
+            owner,
+            repo,
+            issue_number: pr.number,
+            labels: [newLabel]
+          });
+
+          core.info(`Successfully applied ${newLabel}`);
