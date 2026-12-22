@@ -1,4 +1,3 @@
-
 name: PR Size Labeler
 description: Automatically label pull requests based on changed lines.
 author: subas-baral
